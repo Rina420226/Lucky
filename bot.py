@@ -1,3 +1,4 @@
+import os
 import sys
 import time
 import traceback
@@ -10,6 +11,7 @@ from pyrogram.errors import FloodWait
 from pytz import timezone
 from pathlib import Path
 import importlib.util
+import aiohttp
 from aiohttp import web
 from PIL import Image
 Image.MAX_IMAGE_PIXELS = 500_000_000
@@ -34,33 +36,39 @@ logging.getLogger("aiohttp").setLevel(logging.ERROR)
 logging.getLogger("aiohttp.web").setLevel(logging.ERROR)
 logging.getLogger("pymongo").setLevel(logging.WARNING)
 
-botStartTime = time.time()
+botStartTime = temp.START_TIME
 
 async def web_server():
     web_app = web.Application(client_max_size=30000000)
     web_app.add_routes(routes)
     return web_app
 
+PREMIUM_CHECK_INTERVAL = 60  # seconds; expiry only needs minute-level accuracy
+
 async def check_expired_premium(client):
-    while 1:
-        data = await db.get_expired(datetime.now())
-        for user in data:
-            user_id = user["id"]
-            await db.remove_premium_access(user_id)
-            try:
-                user = await client.get_users(user_id)
-                await client.send_message(
-                    chat_id=user_id,
-                    text=f"<b>{user.mention},\n\nʏᴏᴜʀ ᴘʀᴇᴍɪᴜᴍ ᴀᴄᴄᴇss ʜᴀs ᴇxᴘɪʀᴇᴅ.\nᴄʜᴇᴄᴋ /plan ᴛᴏ ᴠɪᴇᴡ ᴏᴜʀ ᴄᴜʀʀᴇɴᴛ ᴘʟᴀɴs.</b>"
-                )
-                await client.send_message(PREMIUM_LOGS, text=f"<b>#Premium_Expire\n\nUser name: {user.mention}\nUser id: <code>{user_id}</code>")
-            except Exception as e:
-                print(e)
-            await sleep(0.5)
-        await sleep(1)
+    while True:
+        try:
+            data = await db.get_expired(datetime.now())
+            for user in data:
+                user_id = user["id"]
+                await db.remove_premium_access(user_id)
+                try:
+                    user = await client.get_users(user_id)
+                    await client.send_message(
+                        chat_id=user_id,
+                        text=f"<b>{user.mention},\n\nʏᴏᴜʀ ᴘʀᴇᴍɪᴜᴍ ᴀᴄᴄᴇss ʜᴀs ᴇxᴘɪʀᴇᴅ.\nᴄʜᴇᴄᴋ /plan ᴛᴏ ᴠɪᴇᴡ ᴏᴜʀ ᴄᴜʀʀᴇɴᴛ ᴘʟᴀɴs.</b>"
+                    )
+                    await client.send_message(PREMIUM_LOGS, text=f"<b>#Premium_Expire\n\nUser name: {user.mention}\nUser id: <code>{user_id}</code></b>")
+                except Exception as e:
+                    logging.warning(f"Premium expiry notice failed for {user_id}: {e}")
+                await sleep(0.5)
+        except Exception:
+            # a transient DB error must not kill the loop for good
+            logging.exception("check_expired_premium iteration failed")
+        await sleep(PREMIUM_CHECK_INTERVAL)
 
 async def keep_alive():
-    async with aiohttp.ClientSession() as session:
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
         while True:
             await asyncio.sleep(298)
             try:
@@ -70,57 +78,21 @@ async def keep_alive():
             except Exception as e:
                 logging.error(f"❌ Ping Failed: {e}")
 
-async def ping_server():
-    sleep_time = PING_INTERVAL
-    while True:
-        await asyncio.sleep(sleep_time)
-        try:
-            async with aiohttp.ClientSession(
-                timeout=aiohttp.ClientTimeout(total=10)
-            ) as session:
-                async with session.get(URL) as resp:
-                    logging.info("Pinged server with response: {}".format(resp.status))
-        except TimeoutError:
-            logging.warning("Couldn't connect to the site URL..!")
-        except Exception:
-            traceback.print_exc()
-
-def techifybots_plugins_handler(app, plugins_dir: str | Path = "plugins", package_name: str = "plugins") -> list[str]:
-    plugins_dir = Path(plugins_dir)
-    loaded_plugins: list[str] = []
-    if not plugins_dir.exists():
-        logging.warning("Plugins Directory '%s' Does Not Exist.", plugins_dir)
-        return loaded_plugins
-    for file in sorted(plugins_dir.rglob("*.py")):
-        if file.name == "__init__.py":
-            continue
-        rel_path = file.relative_to(plugins_dir).with_suffix("")
-        import_path = package_name + ".".join([""] + list(rel_path.parts))
-        try:
-            spec = importlib.util.spec_from_file_location(import_path, file)
-            if spec is None or spec.loader is None:
-                logging.warning("Skipping %s (No Spec/Loader).", file)
-                continue
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            sys.modules[import_path] = module
-            loaded_plugins.append(import_path)
-            short_name = import_path.removeprefix(f"{package_name}.")
-            logging.info("🔌 Loaded plugin: %s", short_name)
-        except Exception:
-            logging.exception("Failed To Import Plugin: %s", import_path)
+def techifybots_regroup_handlers(app) -> None:
+    """Plugins are already loaded by Pyrogram (Client(plugins=...)); here every
+    handler is only moved into its own group so overlapping handlers all fire."""
     disp = getattr(app, "dispatcher", None)
     if disp is None:
         logging.warning("App Has No Dispatcher; Skipping Handler Regroup.")
-        return loaded_plugins
+        return
     if 0 in disp.groups:
         all_handlers = list(disp.groups[0])
         for i, handler in enumerate(all_handlers):
             disp.remove_handler(handler, group=0)
             disp.add_handler(handler, group=i)
+        logging.info("✅ Handlers Loaded: %d", len(all_handlers))
     else:
         logging.info("No Handlers In Group 0; Nothing To Regroup.")
-    return loaded_plugins
 
 async def techifybots_start():
     print('\n\nInitalizing ')
@@ -128,17 +100,12 @@ async def techifybots_start():
     bot_info = await techifybots.get_me()
     techifybots.username = bot_info.username
     await initialize_clients()
-    loaded_plugins = techifybots_plugins_handler(techifybots)
-    if loaded_plugins:
-        logging.info("✅ Plugins Loaded: %d", len(loaded_plugins))
-    else:
-        logging.info("⚠️ No Plugins Loaded.")
-    if ON_HEROKU:
-        asyncio.create_task(ping_server()) 
+    techifybots_regroup_handlers(techifybots)
     b_users, b_chats = await db.get_banned()
     temp.BANNED_USERS = b_users
     temp.BANNED_CHATS = b_chats
     await Media.ensure_indexes()
+    await db.ensure_indexes()
     if MULTIPLE_DB:
         await Media2.ensure_indexes()
         print("Multiple Database Mode On. Now Files Will Be Save In Second DB If First DB Is Full")
@@ -165,7 +132,8 @@ async def techifybots_start():
     await app.setup()
     bind_address = "0.0.0.0"
     await web.TCPSite(app, bind_address, PORT).start()
-    techifybots.loop.create_task(keep_alive())
+    if 'localhost' not in URL:
+        techifybots.loop.create_task(keep_alive())
     await idle()
     
 if __name__ == '__main__':
@@ -175,8 +143,9 @@ if __name__ == '__main__':
             loop.run_until_complete(techifybots_start())
             break  
         except FloodWait as e:
-            print(f"FloodWait! Sleeping for {e.value} seconds.")
-            time.sleep(e.value) 
+            print(f"FloodWait! Sleeping for {e.value} seconds, then restarting.")
+            time.sleep(e.value)
+            os.execl(sys.executable, sys.executable, *sys.argv)
         except KeyboardInterrupt:
             logging.info('Service Stopped Bye 👋')
             break

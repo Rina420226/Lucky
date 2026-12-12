@@ -1,85 +1,132 @@
 {
-    "name": "TechifyBots",
-    "description": "When you going to send file on telegram channel this bot will save that in database, So you can search that easily in inline mode",
-    "stack": "container",
-    "keywords": [
-      "telegram",
-      "auto-filter",
-      "filter",
-      "best",
-      "indian",
-      "pyrogram",
-      "media",
-      "search",
-      "channel",
-      "index",
-      "inline"
-    ],
-    "website": "https://github.com/TechifyBots/Auto_Filter_Bot.git",
-    "repository": "https://github.com/TechifyBots/Auto_Filter_Bot.git",
-    "env": {
-        "BOT_TOKEN": {
-            "description": "Your bot token.",
-            "required": true
-        },
-        "API_ID": {
-            "description": "Get this value from https://my.telegram.org",
-            "required": true
-        },
-        "API_HASH": {
-            "description": "Get this value from https://my.telegram.org",
-            "required": true
-        },
-        "CHANNELS": {
-            "description": "Username or ID of channel or group. Separate multiple IDs by space.",
-            "required": false
-        },
-        "ADMINS": {
-            "description": "Username or ID of Admin. Separate multiple Admins by space.",
-            "required": true
-        },
-        "PICS": {
-            "description": "Add some telegraph link of pictures .",
-            "required": false
-        },
-        "LOG_CHANNEL": {
-            "description": "Bot Logs,Give a channel id with -100xxxxxxx",
-            "required": true
-        },
-        "AUTH_USERS": {
-            "description": "Username or ID of users to give access of inline search. Separate multiple users by space.\nLeave it empty if you don't want to restrict bot usage.",
-            "required": false
-        },
-        "AUTH_CHANNEL": {
-            "description": "ID of channel.Make sure bot is admin in this channel. Without subscribing this channel users cannot use bot.",
-            "required": false
-        },
-        "DATABASE_URI": {
-            "description": "mongoDB URI. Get this value from https://www.mongodb.com.",
-            "required": true
-        },
-        "DATABASE_URI2": {
-            "description": "mongoDB URI. Get this value from https://www.mongodb.com.",
-            "required": true
-        },
-        "DATABASE_NAME": {
-            "description": "Name of the database in mongoDB.",
-            "required": false
-        },
-        "COLLECTION_NAME": {
-            "description": "Name of the collections. Defaults to Telegram_files. If you are using the same database, then use different collection name for each bot",
-            "value": "Telegram_files",
-            "required": false
-        }
+  "name": "TechifyBots",
+  "description": "When you going to send file on telegram channel this bot will save that in database, So you can search that easily in inline mode",
+  "stack": "container",
+  "keywords": [
+    "telegram",
+    "auto-filter",
+    "filter",
+    "best",
+    "indian",
+    "pyrogram",
+    "media",
+    "search",
+    "channel",
+    "index",
+    "inline"
+  ],
+  "website": "https://github.com/TechifyBots/Auto_Filter_Bot.git",
+  "repository": "https://github.com/TechifyBots/Auto_Filter_Bot.git",
+  "env": {
+    "BOT_TOKEN": {
+      "description": "Your bot token.",
+      "required": true
     },
-    "addons": [],
-    "buildpacks": [{
-        "url": "heroku/python"
-    }],
-    "formation": {
-        "worker": {
-            "quantity": 1,
-            "size": "eco"
-        }
+    "API_ID": {
+      "description": "Get this value from https://my.telegram.org",
+      "required": true
+    },
+    "API_HASH": {
+      "description": "Get this value from https://my.telegram.org",
+      "required": true
+    },
+    "CHANNELS": {
+      "description": "Username or ID of channel or group. Separate multiple IDs by space.",
+      "required": false
+    },
+    "ADMINS": {
+      "description": "Username or ID of Admin. Separate multiple Admins by space.",
+      "required": true
+    },
+    "PICS": {
+      "description": "Add some telegraph link of pictures .",
+      "required": false
+    },
+    "LOG_CHANNEL": {
+      "description": "Bot Logs,Give a channel id with -100xxxxxxx",
+      "required": true
+    },
+    "AUTH_USERS": {
+      "description": "Username or ID of users to give access of inline search. Separate multiple users by space.\nLeave it empty if you don't want to restrict bot usage.",
+      "required": false
+    },
+    "DATABASE_URI": {
+      "description": "mongoDB URI. Get this value from https://www.mongodb.com.",
+      "required": true
+    },
+    "DATABASE_URI2": {
+      "description": "mongoDB URI. Get this value from https://www.mongodb.com.",
+      "required": false
+    },
+    "DATABASE_NAME": {
+      "description": "Name of the database in mongoDB.",
+      "required": false
+    },
+    "COLLECTION_NAME": {
+      "description": "Name of the collections. Defaults to Telegram_files. If you are using the same database, then use different collection name for each bot",
+      "value": "Telegram_files",
+      "required": false
+    },
+    "BIN_CHANNEL": {
+      "description": "Channel ID (-100...) used to store files for streaming. Bot must be admin.",
+      "required": true
+    },
+    "PREMIUM_LOGS": {
+      "description": "Channel ID (-100...) for premium logs.",
+      "required": true
+    },
+    "FQDN": {
+      "description": "Public domain of your app (without https://), used for stream links.",
+      "required": true
+    },
+    "SHORTENER_API": {
+      "description": "Default shortener API key (optional).",
+      "required": false
+    },
+    "SHORTENER_WEBSITE": {
+      "description": "Default shortener site, e.g. example.com (optional).",
+      "required": false
+    },
+    "MULTIPLE_DB": {
+      "description": "Set True to use DATABASE_URI2 as overflow database.",
+      "value": "False",
+      "required": false
+    },
+    "AUTH_CHANNELS": {
+      "description": "IDs of force-sub channels, separated by space. Bot must be admin.",
+      "required": false
+    },
+    "STREAM_SECRET": {
+      "description": "Secret used to sign stream/download links. Leave empty to derive one from BOT_TOKEN.",
+      "generator": "secret",
+      "required": false
+    },
+    "STREAM_LINK_TTL": {
+      "description": "Seconds a stream/download link stays valid (0 = never expires).",
+      "value": "86400",
+      "required": false
+    },
+    "DELETE_TIME": {
+      "description": "Seconds after which search results are auto-deleted.",
+      "value": "300",
+      "required": false
+    },
+    "DELETE_USER_QUERY": {
+      "description": "Also delete the user's search message (True/False). Default False.",
+      "value": "False",
+      "required": false
     }
+  },
+  "addons": [],
+  "buildpacks": [
+    {
+      "url": "heroku/python"
+    }
+  ],
+  "formation": {
+    "worker": {
+      "quantity": 1,
+      "size": "eco"
+    }
+  }
 }

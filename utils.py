@@ -1,3 +1,4 @@
+import time
 import re
 import os
 import logging
@@ -30,7 +31,8 @@ SMART_OPEN = '“'
 SMART_CLOSE = '”'
 START_CHAR = ('\'', '"', SMART_OPEN)
 
-class temp(object):   
+class temp(object):
+    START_TIME = time.time()
     BANNED_USERS = []
     BANNED_CHATS = []
     ME = None
@@ -160,7 +162,7 @@ async def is_check_admin(bot, chat_id, user_id):
     try:
         member = await bot.get_chat_member(chat_id, user_id)
         return member.status in [enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER]
-    except:
+    except Exception:
         return False
     
 async def users_broadcast(user_id, message, is_pin):
@@ -193,7 +195,7 @@ async def groups_broadcast(chat_id, message, is_pin):
         if is_pin:
             try:
                 await m.pin()
-            except:
+            except Exception:
                 pass
         return "Success"
     except FloodWait as e:
@@ -491,11 +493,17 @@ async def get_shortlink(link, grp_id, is_second_shortener=False, is_third_shorte
             api, site = settings['api_two'], settings['shortner_two']
         else:
             api, site = settings['api'], settings['shortner']
+    if not api or not site:
+        logger.warning("No shortener API/site configured for group %s; returning raw link", grp_id)
+        return link
     shortzy = Shortzy(api, site)
     try:
         link = await shortzy.convert(link)
-    except Exception as e:
-        link = await shortzy.get_quick_link(link)
+    except Exception:
+        try:
+            link = await shortzy.get_quick_link(link)
+        except Exception as e:
+            logger.error("Shortener failed for group %s: %s", grp_id, e)
     return link
 
 async def get_settings(group_id):
