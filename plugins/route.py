@@ -1,162 +1,341 @@
+
 from aiohttp import web
 import re
 import math
 import logging
 import secrets
 import mimetypes
+
 from aiohttp.http_exceptions import BadStatusLine
+
 from web import multi_clients, work_loads
 from web.exceptions import FIleNotFound, InvalidHash
 from web.custom_dl import ByteStreamer
 from web.utils import render_page
 from info import *
 
+
 routes = web.RouteTableDef()
+
+class_cache = {}
+
 
 @routes.get("/favicon.ico")
 async def favicon_route_handler(request):
-    return web.FileResponse('web/favicon.ico')
+    return web.FileResponse("web/favicon.ico")
+
 
 @routes.get("/", allow_head=True)
 async def root_route_handler(request):
     return web.json_response("TechifyBots")
 
+
 @routes.get(r"/watch/{path:\S+}", allow_head=True)
 async def watch_handler(request: web.Request):
     try:
         path = request.match_info["path"]
+
         match = re.search(r"^([a-zA-Z0-9_-]{6})(\d+)$", path)
+
         if match:
             secure_hash = match.group(1)
-            id = int(match.group(2))
+            file_id = int(match.group(2))
         else:
-            id = int(re.search(r"(\d+)(?:\/\S+)?", path).group(1))
+            id_match = re.search(r"(\d+)(?:/\S+)?", path)
+
+            if not id_match:
+                raise web.HTTPNotFound(text="Invalid watch URL")
+
+            file_id = int(id_match.group(1))
             secure_hash = request.rel_url.query.get("hash")
-        return web.Response(text=await render_page(id, secure_hash), content_type='text/html')
+
+        html = await render_page(file_id, secure_hash)
+
+        return web.Response(
+            text=html,
+            content_type="text/html"
+        )
+
     except InvalidHash as e:
         raise web.HTTPForbidden(text=e.message)
+
     except FIleNotFound as e:
         raise web.HTTPNotFound(text=e.message)
+
+    except web.HTTPException:
+        raise
+
     except (AttributeError, BadStatusLine, ConnectionResetError):
-        pass
+        return web.Response(status=400)
+
     except Exception as e:
-        logging.critical(e.with_traceback(None))
-        raise web.HTTPInternalServerError(text=str(e))
+        logging.exception("Watch handler error")
+        raise web.HTTPInternalServerError(
+            text="Unable to open video player"
+        )
+
 
 @routes.get(r"/{path:\S+}", allow_head=True)
 async def stream_handler(request: web.Request):
     try:
         path = request.match_info["path"]
+
         match = re.search(r"^([a-zA-Z0-9_-]{6})(\d+)$", path)
+
         if match:
             secure_hash = match.group(1)
-            id = int(match.group(2))
+            file_id = int(match.group(2))
+
         else:
-            # Try to extract ID from path
-            id_match = re.search(r"(\d+)(?:\/\S+)?", path)
+            id_match = re.search(r"(\d+)(?:/\S+)?", path)
+
             if not id_match:
-                # Path doesn't contain any numeric ID - return 404
-                raise web.HTTPNotFound(text="Not found")
-            id = int(id_match.group(1))
+                raise web.HTTPNotFound(text="Invalid stream URL")
+
+            file_id = int(id_match.group(1))
             secure_hash = request.rel_url.query.get("hash")
-        
-        return await media_streamer(request, id, secure_hash)
-    except InvalidHash as e:
-        raise web.HTTPForbidden(text=e.message)
-    except FIleNotFound as e:
-        raise web.HTTPNotFound(text=e.message)
-    except web.HTTPNotFound:
-        raise  # Re-raise HTTPNotFound without logging
-    except (AttributeError, BadStatusLine, ConnectionResetError):
-        pass
-    except Exception as e:
-        logging.critical(e.with_traceback(None))
-        raise web.HTTPInternalServerError(text=str(e))
 
-class_cache = {}
-
-async def media_streamer(request: web.Request, id: int, secure_hash: str):
-    range_header = request.headers.get("Range", 0)
-    
-    index = min(work_loads, key=work_loads.get)
-    faster_client = multi_clients[index]
-    
-    if MULTI_CLIENT:
-        logging.info(f"Client {index} is now serving {request.remote}")
-
-    if faster_client in class_cache:
-        tg_connect = class_cache[faster_client]
-        logging.debug(f"Using cached ByteStreamer object for client {index}")
-    else:
-        logging.debug(f"Creating new ByteStreamer object for client {index}")
-        tg_connect = ByteStreamer(faster_client)
-        class_cache[faster_client] = tg_connect
-    file_id = await tg_connect.get_file_properties(id)
-    
-    if file_id.unique_id[:6] != secure_hash:
-        logging.debug(f"Invalid hash for message with ID {id}")
-        raise InvalidHash
-    
-    file_size = file_id.file_size
-
-    if range_header:
-        from_bytes, until_bytes = range_header.replace("bytes=", "").split("-")
-        from_bytes = int(from_bytes)
-        until_bytes = int(until_bytes) if until_bytes else file_size - 1
-    else:
-        from_bytes = request.http_range.start or 0
-        until_bytes = (request.http_range.stop or file_size) - 1
-
-    if (until_bytes > file_size) or (from_bytes < 0) or (until_bytes < from_bytes):
-        return web.Response(
-            status=416,
-            body="416: Range not satisfiable",
-            headers={"Content-Range": f"bytes */{file_size}"},
+        return await media_streamer(
+            request,
+            file_id,
+            secure_hash
         )
 
+    except InvalidHash as e:
+        raise web.HTTPForbidden(text=e.message)
+
+    except FIleNotFound as e:
+        raise web.HTTPNotFound(text=e.message)
+
+    except web.HTTPException:
+        raise
+
+    except (AttributeError, BadStatusLine, ConnectionResetError):
+        return web.Response(status=400)
+
+    except Exception:
+        logging.exception("Stream handler error")
+        raise web.HTTPInternalServerError(
+            text="Video streaming failed"
+        )
+
+
+async def media_streamer(
+    request: web.Request,
+    id: int,
+    secure_hash: str
+):
+    # Check Telegram clients
+    if not multi_clients or not work_loads:
+        raise web.HTTPServiceUnavailable(
+            text="No Telegram clients available"
+        )
+
+    # Select client with lowest workload
+    index = min(
+        work_loads,
+        key=work_loads.get
+    )
+
+    faster_client = multi_clients[index]
+
+    if MULTI_CLIENT:
+        logging.info(
+            "Client %s serving %s",
+            index,
+            request.remote
+        )
+
+    # Get or create ByteStreamer
+    if faster_client in class_cache:
+        tg_connect = class_cache[faster_client]
+
+    else:
+        tg_connect = ByteStreamer(faster_client)
+        class_cache[faster_client] = tg_connect
+
+    # Get Telegram file properties
+    file_id = await tg_connect.get_file_properties(id)
+
+    # Validate secure hash
+    if (
+        not secure_hash
+        or file_id.unique_id[:6] != secure_hash
+    ):
+        raise InvalidHash
+
+    file_size = file_id.file_size
+
+    if not file_size:
+        raise web.HTTPNotFound(
+            text="File is empty or unavailable"
+        )
+
+    # Default full-file range
+    from_bytes = 0
+    until_bytes = file_size - 1
+    is_partial = False
+
+    # Handle browser Range requests
+    range_header = request.headers.get("Range")
+
+    if range_header:
+
+        match = re.fullmatch(
+            r"bytes=(\d*)-(\d*)",
+            range_header.strip()
+        )
+
+        if not match:
+            raise web.HTTPRequestRangeNotSatisfiable(
+                headers={
+                    "Content-Range": f"bytes */{file_size}"
+                }
+            )
+
+        start, end = match.groups()
+
+        # Suffix range: bytes=-500
+        if not start:
+
+            suffix_length = int(end or 0)
+
+            if suffix_length <= 0:
+                raise web.HTTPRequestRangeNotSatisfiable(
+                    headers={
+                        "Content-Range": f"bytes */{file_size}"
+                    }
+                )
+
+            from_bytes = max(
+                0,
+                file_size - suffix_length
+            )
+
+        else:
+
+            from_bytes = int(start)
+
+            until_bytes = (
+                int(end)
+                if end
+                else file_size - 1
+            )
+
+        if (
+            from_bytes >= file_size
+            or until_bytes < from_bytes
+        ):
+            raise web.HTTPRequestRangeNotSatisfiable(
+                headers={
+                    "Content-Range": f"bytes */{file_size}"
+                }
+            )
+
+        until_bytes = min(
+            until_bytes,
+            file_size - 1
+        )
+
+        is_partial = True
+
+    # Telegram chunk configuration
     chunk_size = 1024 * 1024
-    until_bytes = min(until_bytes, file_size - 1)
 
-    offset = from_bytes - (from_bytes % chunk_size)
+    offset = (
+        from_bytes // chunk_size
+    ) * chunk_size
+
     first_part_cut = from_bytes - offset
-    last_part_cut = until_bytes % chunk_size + 1
 
-    req_length = until_bytes - from_bytes + 1
-    part_count = math.ceil(until_bytes / chunk_size) - math.floor(offset / chunk_size)
+    last_part_cut = (
+        until_bytes % chunk_size
+    ) + 1
+
+    req_length = (
+        until_bytes - from_bytes + 1
+    )
+
+    part_count = (
+        math.ceil(
+            (until_bytes + 1) / chunk_size
+        )
+        - (offset // chunk_size)
+    )
+
+    # Generate Telegram file stream
     body = tg_connect.yield_file(
-        file_id, index, offset, first_part_cut, last_part_cut, part_count, chunk_size
+        file_id,
+        index,
+        offset,
+        first_part_cut,
+        last_part_cut,
+        part_count,
+        chunk_size
+    )
+
+    # Determine MIME type
+    file_name = (
+        file_id.file_name
+        or f"{secrets.token_hex(4)}.mp4"
     )
 
     mime_type = file_id.mime_type
-    file_name = file_id.file_name
-    disposition = "attachment"
 
-    if mime_type:
-        if not file_name:
-            try:
-                file_name = f"{secrets.token_hex(2)}.{mime_type.split('/')[1]}"
-            except (IndexError, AttributeError):
-                file_name = f"{secrets.token_hex(2)}.unknown"
-    else:
-        if file_name:
-            mime_type = mimetypes.guess_type(file_id.file_name)
-        else:
-            mime_type = "application/octet-stream"
-            file_name = f"{secrets.token_hex(2)}.unknown"
+    if not mime_type:
+        mime_type = mimetypes.guess_type(
+            file_name
+        )[0]
 
-    return web.Response(
-        status=206 if range_header else 200,
-        body=body,
-        headers={
-            "Content-Type": f"{mime_type}",
-            "Content-Range": f"bytes {from_bytes}-{until_bytes}/{file_size}",
-            "Content-Length": str(req_length),
-            "Content-Disposition": f'inline; filename="{file_name}"',  # inline for streaming
-            "Accept-Ranges": "bytes",
-            # CORS headers for JSMKV
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-            "Access-Control-Allow-Headers": "Range, Content-Type",
-            "Access-Control-Expose-Headers": "Content-Length, Content-Range, Accept-Ranges",
-        },
+    if not mime_type:
+        mime_type = "application/octet-stream"
+
+    # Response headers
+    headers = {
+        "Content-Type": mime_type,
+        "Content-Length": str(req_length),
+        "Content-Disposition": (
+            f'inline; filename="{file_name}"'
+        ),
+        "Accept-Ranges": "bytes",
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": (
+            "GET, HEAD, OPTIONS"
+        ),
+        "Access-Control-Allow-Headers": (
+            "Range, Content-Type"
+        ),
+        "Access-Control-Expose-Headers": (
+            "Content-Length, Content-Range, "
+            "Accept-Ranges"
+        ),
+    }
+
+    status = 206 if is_partial else 200
+
+    if is_partial:
+        headers["Content-Range"] = (
+            f"bytes {from_bytes}-{until_bytes}/{file_size}"
+        )
+
+    # StreamResponse supports async generators
+    response = web.StreamResponse(
+        status=status,
+        headers=headers
     )
+
+    await response.prepare(request)
+
+    # HEAD request: send headers only
+    if request.method != "HEAD":
+
+        async for chunk in body:
+
+            if not chunk:
+                continue
+
+            await response.write(chunk)
+
+    await response.write_eof()
+
+    return response
