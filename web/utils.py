@@ -8,7 +8,7 @@ from typing import Any, Optional
 from pyrogram.types import Message
 from pyrogram.file_id import FileId
 from pyrogram.raw.types.messages import Messages
-from .exceptions import FIleNotFound
+from .exceptions import FIleNotFound, InvalidHash
 from . import techifybots
 
 async def parse_file_id(message: "Message") -> Optional[FileId]:
@@ -26,6 +26,8 @@ async def get_file_ids(client: Client, chat_id: int, id: int) -> Optional[FileId
     if message.empty:
         raise FIleNotFound
     media = get_media_from_message(message)
+    if media is None:
+        raise FIleNotFound
     file_unique_id = await parse_file_unique_id(message)
     file_id = await parse_file_id(message)
     setattr(file_id, "file_size", getattr(media, "file_size", 0))
@@ -73,30 +75,29 @@ def humanbytes(size):
         n += 1
     return str(round(size, 2)) + " " + Dic_powerN[n] + 'B'
 
-async def render_page(id, secure_hash, src=None):
-    file = await techifybots.get_messages(int(BIN_CHANNEL), int(id))
-    file_data = await get_file_ids(techifybots, int(BIN_CHANNEL), int(id))
-    if file_data.unique_id[:6] != secure_hash:
-        logging.debug(f"link hash: {secure_hash} - {file_data.unique_id[:6]}")
-        logging.debug(f"Invalid hash for message with - ID {id}")
-        raise InvalidHash
+# Autoescape is ON: file names come from Telegram and must never be trusted as HTML/JS.
+_jinja_env = jinja2.Environment(autoescape=True)
+_template = None
 
+
+def _get_template():
+    global _template
+    if _template is None:
+        with open("web/techifybots.html", encoding="utf-8") as f:
+            _template = _jinja_env.from_string(f.read())
+    return _template
+
+
+async def render_page(id, secure_hash, exp=None):
+    file_data = await get_file_ids(techifybots, int(BIN_CHANNEL), int(id))
+    query = urllib.parse.urlencode({"hash": secure_hash or "", "exp": exp or 0})
     src = urllib.parse.urljoin(
         URL,
-        f"{id}/{urllib.parse.quote_plus(file_data.file_name)}?hash={secure_hash}",
+        f"{int(id)}/{urllib.parse.quote(file_data.file_name or 'file', safe='')}?{query}",
     )
-    tag = file_data.mime_type.split("/")[0].strip()
     file_size = humanbytes(file_data.file_size)
-    template_file = "web/techifybots.html"
-    if tag not in ["video", "audio"]:
-        async with aiohttp.ClientSession() as s:
-            async with s.get(src) as u:
-                file_size = humanbytes(int(u.headers.get("Content-Length")))
-
-    with open(template_file) as f:
-        template = jinja2.Template(f.read())
-    file_name = file_data.file_name.replace("_", " ")
-    return template.render(
+    file_name = (file_data.file_name or "file").replace("_", " ")
+    return _get_template().render(
         file_name=file_name,
         file_url=src,
         file_size=file_size,

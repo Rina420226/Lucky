@@ -136,11 +136,11 @@ class ByteStreamer:
     ) -> Union[str, None]:
         client = self.client
         work_loads[index] += 1
-        logging.debug(f"Starting to yielding file with client {index}.")
-        media_session = await self.generate_media_session(client, file_id)
         current_part = 1
-        location = await self.get_location(file_id)
         try:
+            logging.debug(f"Starting to yielding file with client {index}.")
+            media_session = await self.generate_media_session(client, file_id)
+            location = await self.get_location(file_id)
             r = await media_session.send(
                 raw.functions.upload.GetFile(
                     location=location, offset=offset, limit=chunk_size
@@ -168,13 +168,18 @@ class ByteStreamer:
                             location=location, offset=offset, limit=chunk_size
                         ),
                     )
-        except (TimeoutError, AttributeError, ConnectionResetError, OSError) as e:
+        except (ConnectionResetError, asyncio.CancelledError):
+            # client closed the player / seeked away: normal, nothing to report
+            raise
+        except (TimeoutError, AttributeError, OSError) as e:
+            # Re-raise so the HTTP connection is aborted; swallowing it would end the
+            # body short of Content-Length and look like a successful (corrupt) download.
             logging.error(f"Error while streaming file: {e}")
-            return
+            raise
         finally:
-            logging.debug("Finished yielding file with {current_part} parts.")
+            logging.debug(f"Finished yielding file with {current_part} parts.")
             work_loads[index] -= 1
-   
+
     async def clean_cache(self) -> None:
         while True:
             await asyncio.sleep(self.clean_timer)
