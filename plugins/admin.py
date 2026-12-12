@@ -6,14 +6,13 @@ import time
 import psutil
 from pyrogram import Client, filters, StopPropagation, enums
 from pyrogram.types import Message, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup
-from pyrogram.errors import PeerIdInvalid, ChatAdminRequired, FloodWait
+from pyrogram.errors import PeerIdInvalid, ChatAdminRequired, FloodWait, UserNotParticipant, ChannelInvalid
 from pyrogram.errors.exceptions.bad_request_400 import MessageTooLong
 from info import ADMINS, MULTIPLE_DB, OWNER
 from database.users_chats_db import db
 from database.ia_filterdb import Media, Media2, db as db_stats, db2 as db2_stats, client, client2
 from utils import get_size, temp, get_settings, get_readable_time, users_broadcast, groups_broadcast, clear_junk, junk_group
 from Script import script
-from bot import botStartTime
 from utils import temp
 
 lock = asyncio.Lock()
@@ -43,7 +42,7 @@ async def grp_bd(bot, message):
         reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("👨‍💻 ᴀᴅᴍɪɴ", user_id=int(OWNER))]]))
     try:
         await k.pin()
-    except:
+    except Exception:
         pass
     await bot.leave_chat(message.chat.id)
     raise StopPropagation
@@ -61,7 +60,7 @@ async def ban_a_user(bot, message):
         reason = "No reason Provided"
     try:
         chat = int(chat)
-    except:
+    except Exception:
         pass
     try:
         k = await bot.get_users(chat)
@@ -92,7 +91,7 @@ async def unban_a_user(bot, message):
         reason = "No reason Provided"
     try:
         chat = int(chat)
-    except:
+    except Exception:
         pass
     try:
         k = await bot.get_users(chat)
@@ -131,7 +130,7 @@ async def get_banned(client, message):
     else:
         await message.reply_text(text)
 
-@Client.on_callback_query(filters.regex(r'^broadcast_cancel'))
+@Client.on_callback_query(filters.regex(r'^broadcast_cancel') & filters.user(ADMINS))
 async def broadcast_cancel(bot, query):
     _, target = query.data.split("#", 1)
     if target == 'users':
@@ -347,7 +346,7 @@ async def leave_a_chat(bot, message):
     chat = message.command[1]
     try:
         chat = int(chat)
-    except:
+    except Exception:
         chat = chat
     try:
         await bot.send_message(
@@ -372,7 +371,7 @@ async def disable_chat(bot, message):
         reason = "No reason Provided"
     try:
         chat_ = int(chat)
-    except:
+    except Exception:
         return await message.reply('Give Me A Valid Chat ID')
     cha_t = await db.get_chat(int(chat_))
     if not cha_t:
@@ -398,7 +397,7 @@ async def re_enable_chat(bot, message):
     chat = message.command[1]
     try:
         chat_ = int(chat)
-    except:
+    except Exception:
         return await message.reply('Give Me A Valid Chat ID')
     sts = await db.get_chat(int(chat))
     if not sts:
@@ -428,7 +427,7 @@ async def get_stats(bot, message):
             stats = await client[db_name].command("dbStats")
             db_size += stats['storageSize'] + stats['indexSize']
         free = DB_SIZE - db_size
-        uptime = get_readable_time(time.time() - botStartTime)
+        uptime = get_readable_time(time.time() - temp.START_TIME)
         ram = psutil.virtual_memory().percent
         cpu = psutil.cpu_percent()
         if MULTIPLE_DB == False:
@@ -461,7 +460,7 @@ async def gen_invite(bot, message):
     chat = message.command[1]
     try:
         chat = int(chat)
-    except:
+    except Exception:
         return await message.reply('Give Me A Valid Chat ID')
     try:
         link = await bot.create_chat_invite_link(chat)

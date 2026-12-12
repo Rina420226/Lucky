@@ -9,7 +9,8 @@ from info import *
 from Script import script
 from datetime import datetime, timedelta
 from utils import get_status, get_size, is_subscribed, is_req_subscribed, group_setting_buttons, get_poster, temp, get_settings, save_group_settings, get_cap, imdb, is_check_admin, extract_request_content, log_error, clean_filename, generate_season_variations, clean_search_text, get_posterx
-from web.utils import get_name, get_hash
+from web.utils import get_name
+from web.security import make_stream_query
 from urllib.parse import quote_plus
 from database.ia_filterdb import Media, Media2, get_file_details, get_search_results, get_bad_files, get_fuzzy_suggestions
 from database.config_db import mdb
@@ -90,7 +91,7 @@ async def pm_text(bot, message):
             pass
     if not await db.is_user_exist(user_id):
         await db.add_user(user_id, message.from_user.first_name)
-        await client.send_message(LOG_CHANNEL, script.LOG_TEXT_P.format(user_id, user))
+        await bot.send_message(LOG_CHANNEL, script.LOG_TEXT_P.format(user_id, user))
 
     if content.startswith(("#")):
         return
@@ -133,7 +134,7 @@ async def next_page(bot, query):
         return await query.answer(script.ALRT_TXT.format(query.from_user.first_name), show_alert=True)
     try:
         offset = int(offset)
-    except:
+    except Exception:
         offset = 0
     if BUTTONS.get(key) != None:
         search = BUTTONS.get(key)
@@ -145,7 +146,7 @@ async def next_page(bot, query):
     files, n_offset, total = await get_search_results(query.message.chat.id, search, offset=offset, filter=True)
     try:
         n_offset = int(n_offset)
-    except:
+    except Exception:
         n_offset = 0
 
     if not files:
@@ -339,7 +340,7 @@ async def qualities_cb_handler(client: Client, query: CallbackQuery):
     try:
         if int(query.from_user.id) not in [query.message.reply_to_message.from_user.id, 0]:
             return await query.answer(script.ALRT_TXT.format(query.from_user.first_name), show_alert=True)
-    except:
+    except Exception:
         pass
 
     _, key = query.data.split("#")
@@ -383,7 +384,7 @@ async def filter_qualities_cb_handler(client: Client, query: CallbackQuery):
     try:
         if int(query.from_user.id) not in [query.message.reply_to_message.from_user.id, 0]:
             return await query.answer(script.ALRT_TXT.format(query.from_user.first_name), show_alert=True)
-    except:
+    except Exception:
         pass
     if qual != "homepage":
         search = f"{search} {qual}"
@@ -461,7 +462,7 @@ async def languages_cb_handler(client: Client, query: CallbackQuery):
     try:
         if int(query.from_user.id) not in [query.message.reply_to_message.from_user.id, 0]:
             return await query.answer(script.ALRT_TXT.format(query.from_user.first_name), show_alert=True)
-    except:
+    except Exception:
         pass
 
     _, key = query.data.split("#")
@@ -502,7 +503,7 @@ async def filter_languages_cb_handler(client: Client, query: CallbackQuery):
     try:
         if int(query.from_user.id) not in [query.message.reply_to_message.from_user.id, 0]:
             return await query.answer(script.ALRT_TXT.format(query.from_user.first_name), show_alert=True,)
-    except:
+    except Exception:
         pass
     if lang != "homepage":
         search = f"{search} {lang}"
@@ -696,12 +697,12 @@ async def cb_handler(client: Client, query: CallbackQuery):
     TechifyBots = query.data
     try:
         link = await client.create_chat_invite_link(int(REQST_CHANNEL))
-    except:
+    except Exception:
         pass
     if query.data == "close_data":
         try:
             user = query.message.reply_to_message.from_user.id
-        except:
+        except Exception:
             user = query.from_user.id
         if int(user) != 0 and query.from_user.id != int(user):
             return await query.answer("ᴀᴄᴄᴇꜱꜱ ᴅᴇɴɪᴇᴅ ⚠️", show_alert=True)
@@ -709,7 +710,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
         await query.message.delete()
         try:
             await query.message.reply_to_message.delete()
-        except:
+        except Exception:
             pass
 
     elif query.data == "pages":
@@ -806,12 +807,12 @@ async def cb_handler(client: Client, query: CallbackQuery):
     elif query.data.startswith("opnsetgrp"):
         ident, grp_id = query.data.split("#")
         userid = query.from_user.id if query.from_user else None
-        st = await client.get_chat_member(grp_id, userid)
-        if (
-                st.status != enums.ChatMemberStatus.ADMINISTRATOR
-                and st.status != enums.ChatMemberStatus.OWNER
-                and str(userid) not in ADMINS
-        ):
+        try:
+            st = await client.get_chat_member(grp_id, userid)
+            is_grp_admin = st.status in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER)
+        except Exception:
+            is_grp_admin = False
+        if not is_grp_admin and userid not in ADMINS:
             await query.answer("ʏᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ ʀɪɢʜᴛꜱ ᴛᴏ ᴅᴏ ᴛʜɪꜱ !", show_alert=True)
             return
         title = query.message.chat.title
@@ -829,12 +830,12 @@ async def cb_handler(client: Client, query: CallbackQuery):
     elif query.data.startswith("opnsetpm"):
         ident, grp_id = query.data.split("#")
         userid = query.from_user.id if query.from_user else None
-        st = await client.get_chat_member(grp_id, userid)
-        if (
-                st.status != enums.ChatMemberStatus.ADMINISTRATOR
-                and st.status != enums.ChatMemberStatus.OWNER
-                and str(userid) not in ADMINS
-        ):
+        try:
+            st = await client.get_chat_member(grp_id, userid)
+            is_grp_admin = st.status in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER)
+        except Exception:
+            is_grp_admin = False
+        if not is_grp_admin and userid not in ADMINS:
             await query.answer("ʏᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ sᴜꜰꜰɪᴄɪᴀɴᴛ ʀɪɢʜᴛs ᴛᴏ ᴅᴏ ᴛʜɪs !", show_alert=True)
             return
         title = query.message.chat.title
@@ -1130,8 +1131,9 @@ async def cb_handler(client: Client, query: CallbackQuery):
             username = query.from_user.mention
             log_msg = await client.send_cached_media(chat_id=BIN_CHANNEL, file_id=file_id)
             fileName = get_name(log_msg)
-            stream = f"{URL}watch/{str(log_msg.id)}/{quote_plus(get_name(log_msg))}?hash={get_hash(log_msg)}"
-            download = f"{URL}{str(log_msg.id)}/{quote_plus(get_name(log_msg))}?hash={get_hash(log_msg)}"
+            _sq = make_stream_query(log_msg.id)
+            stream = f"{URL}watch/{str(log_msg.id)}/{quote_plus(get_name(log_msg))}?{_sq}"
+            download = f"{URL}{str(log_msg.id)}/{quote_plus(get_name(log_msg))}?{_sq}"
             xo = await query.message.reply_text(f'❤‍🔥')
             await asyncio.sleep(1)
             await xo.delete()
@@ -1194,6 +1196,7 @@ async def cb_handler(client: Client, query: CallbackQuery):
         buttons = [[
             InlineKeyboardButton('⚙️ ᴄᴏɴᴛʀᴏʟ ᴘᴀɴᴇʟ ⚙️', callback_data='controlpanel')
         ],[
+            InlineKeyboardButton('ᴅᴍᴄᴀ 📝', callback_data='dmca'),
             InlineKeyboardButton ('ᴅᴏɴᴀᴛᴇ 💰', callback_data='donate')
         ],[
             InlineKeyboardButton('⋞ ʙᴀᴄᴋ ᴛᴏ ʜᴏᴍᴇ', callback_data='start')
@@ -1264,6 +1267,16 @@ async def cb_handler(client: Client, query: CallbackQuery):
                 parse_mode=enums.ParseMode.HTML
             ),
             reply_markup=reply_markup
+        )
+
+    elif query.data == "dmca":
+        await query.message.edit_media(
+            media=InputMediaPhoto(
+                media=random.choice(PICS),
+                caption=script.DMCA_TXT,
+                parse_mode=enums.ParseMode.HTML
+            ),
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("⋞ ʙᴀᴄᴋ", callback_data="about")]])
         )
 
     elif query.data == "donate":
@@ -1453,16 +1466,19 @@ async def auto_filter(client, msg, spoll=False):
     curr_time = datetime.now(pytz.timezone('Asia/Kolkata')).time()
 
     async def _schedule_delete(sent_obj, orig_msg, delay):
+        # Only the bot's result message is removed by default; the user's own search
+        # text stays unless DELETE_USER_QUERY is enabled.
         try:
             await asyncio.sleep(delay)
             try:
                 await sent_obj.delete()
             except Exception:
                 pass
-            try:
-                await orig_msg.delete()
-            except Exception:
-                pass
+            if DELETE_USER_QUERY:
+                try:
+                    await orig_msg.delete()
+                except Exception:
+                    pass
         except Exception:
             pass
     m = None
@@ -1659,13 +1675,13 @@ async def auto_filter(client, msg, spoll=False):
             return
         try:
             if settings.get('auto_delete'):
-                asyncio.create_task(_schedule_delete(sent, message, DELETE_TIME))
+                asyncio.create_task(_schedule_delete(sent, message, int(settings.get('delete_time') or DELETE_TIME)))
         except KeyError:
             try:
                 await save_group_settings(message.chat.id, 'auto_delete', True)
             except Exception:
                 pass
-            asyncio.create_task(_schedule_delete(sent, message, DELETE_TIME))
+            asyncio.create_task(_schedule_delete(sent, message, int(settings.get('delete_time') or DELETE_TIME)))
         return
     except Exception as e:
         logger.exception(e)

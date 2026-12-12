@@ -39,11 +39,12 @@ async def start(client, message):
         if len(m.command) == 2 and m.command[1].startswith(('notcopy', 'sendall')):
             _, userid, verify_id, file_id = m.command[1].split("_", 3)
             user_id = int(userid)
-            grp_id = temp.VERIFICATIONS.get(user_id, 0)
-            settings = await get_settings(grp_id)
             verify_id_info = await db.get_verify_id_info(user_id, verify_id)
             if not verify_id_info or verify_id_info["verified"]:
                 return await message.reply("<b>ʟɪɴᴋ ᴇxᴘɪʀᴇᴅ ᴛʀʏ ᴀɢᴀɪɴ...</b>")
+            # group id is stored in DB, so verification survives bot restarts
+            grp_id = verify_id_info.get("grp_id") or temp.VERIFICATIONS.get(user_id, 0)
+            settings = await get_settings(grp_id)
             ist_timezone = pytz.timezone('Asia/Kolkata')
             if await db.user_verified(user_id):
                 key = "third_time_verified"
@@ -160,7 +161,7 @@ async def start(client, message):
         try:
             _, grp_id, file_id = data.split("_", 2)
             grp_id = int(grp_id)
-        except:
+        except Exception:
             grp_id = 0
             file_id = data
         file_details_task = asyncio.create_task(get_file_details(file_id))
@@ -200,7 +201,7 @@ async def start(client, message):
                 is_third_shortener = await db.use_third_shortener(user_id, settings.get('third_verify_time', THREE_VERIFY_GAP))
                 if settings.get("is_verify", IS_VERIFY) and (not user_verified or is_second_shortener or is_third_shortener):
                     verify_id = ''.join(random.choices(string.ascii_uppercase + string.digits, k=7))
-                    await db.create_verify_id(user_id, verify_id)
+                    await db.create_verify_id(user_id, verify_id, grp_id)
                     temp.VERIFICATIONS[user_id] = grp_id
                     if message.command[1].startswith('allfiles'):
                         verify = await get_shortlink(f"https://telegram.me/{temp.U_NAME}?start=sendall_{user_id}_{verify_id}_{file_id}", grp_id, is_second_shortener, is_third_shortener)
@@ -323,7 +324,7 @@ async def start(client, message):
                 if CAPTION:
                     try:
                         f_caption=CAPTION.format(file_name= '' if title is None else title, file_size='' if size is None else size, file_caption='')
-                    except:
+                    except Exception:
                         return
                 if IS_FILE_LIMIT and not is_premium:
                     await db.increment_file_count(user)
@@ -567,7 +568,7 @@ async def connect_group(client, message):
             chat = await client.get_chat(group_id)
             await db.connect_group(group_id, user_id)
             await message.reply_text(f"ʟɪɴᴋᴇᴅ sᴜᴄᴄᴇssꜰᴜʟʟʏ ✅ {chat.title} ᴛᴏ ᴘᴍ.")
-        except:
+        except Exception:
             await message.reply_text("Invalid group ID or error occurred.")
 
 @Client.on_message(filters.command('template'))
@@ -650,7 +651,7 @@ async def deletemultiplefiles(bot, message):
         return await message.reply_text(f"<b>Hey {message.from_user.mention}, This command won't work in groups. It only works on my PM !</b>")
     try:
         keyword = message.text.split(" ", 1)[1]
-    except:
+    except Exception:
         return await message.reply_text(f"<b>Hey {message.from_user.mention}, Give me a keyword along with the command to delete files.</b>")
     k = await bot.send_message(chat_id=message.chat.id, text=f"<b>Fetching Files for your query {keyword} on DB... Please wait...</b>")
     files, total = await get_bad_files(keyword)
@@ -790,7 +791,7 @@ async def del_msg(client, message):
     except Exception as e:
         print(f"Error deleting the message: {e}")
 
-@Client.on_callback_query(filters.regex('^confirm_del_'))
+@Client.on_callback_query(filters.regex('^confirm_del_') & filters.user(ADMINS))
 async def confirmation_handler(client, callback_query):
     action = callback_query.data.split("_")[-1]
     if action == "yes":
@@ -812,7 +813,7 @@ async def save_caption(client, message):
         return await message.reply_text("<b>ᴜꜱᴇ ᴛʜɪꜱ ᴄᴏᴍᴍᴀɴᴅ ɪɴ ɢʀᴏᴜᴘ...</b>")
     try:
         caption = message.text.split(" ", 1)[1]
-    except:
+    except Exception:
         return await message.reply_text("<code>ɢɪᴠᴇ ᴍᴇ ᴀ ᴄᴀᴘᴛɪᴏɴ ᴀʟᴏɴɢ ᴡɪᴛʜ ɪᴛ.\n\nᴇxᴀᴍᴘʟᴇ -\n\nꜰᴏʀ ꜰɪʟᴇ ɴᴀᴍᴇ - <code>{file_name}</code>\nꜰᴏʀ ꜰɪʟᴇ ꜱɪᴢᴇ - <code>{file_size}</code>\n\n<code>/caption {file_name}</code></code>")
     await save_group_settings(grp_id, 'caption', caption)
     await message.reply_text(f"ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴄʜᴀɴɢᴇᴅ ᴄᴀᴘᴛɪᴏɴ ꜰᴏʀ {title}\n\nᴄᴀᴘᴛɪᴏɴ - {caption}", disable_web_page_preview=True)
@@ -859,6 +860,8 @@ async def set_tutorial(client, message: Message):
 
 async def handle_shortner_command(c, m, shortner_key, api_key, log_prefix, fallback_url, fallback_api):
     grp_id = m.chat.id
+    if m.command[0] == 'verify' and len(m.command) == 2 and m.command[1].lower() in ('on', 'off'):
+        return  # handled by the on/off handler below
     if not await is_check_admin(c, grp_id, m.from_user.id):
         return await m.reply_text(script.ADMIN_ALRT_TXT)
     if len(m.command) != 3:
@@ -957,7 +960,7 @@ async def set_time_2(client, message):
         return await message.reply_text(script.ADMIN_ALRT_TXT)
     try:
         time = int(message.text.split(" ", 1)[1])
-    except:
+    except Exception:
         return await message.reply_text("<b>ᴄᴏᴍᴍᴀɴᴅ ɪɴᴄᴏᴍᴘʟᴇᴛᴇ\n\nᴜꜱᴇ ᴛʜɪꜱ ᴄᴏᴍᴍᴀɴᴅ ʟɪᴋᴇ ᴛʜɪꜱ - <code>/time2 600</code> [ ᴛɪᴍᴇ ᴍᴜꜱᴛ ʙᴇ ɪɴ ꜱᴇᴄᴏɴᴅꜱ ]</b>")   
     await save_group_settings(grp_id, 'verify_time', time)
     await message.reply_text(f"<b>✅️ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ꜱᴇᴛ 2ɴᴅ ᴠᴇʀɪꜰʏ ᴛɪᴍᴇ ꜰᴏʀ {title}\n\nᴛɪᴍᴇ - <code>{time}</code></b>")
@@ -975,7 +978,7 @@ async def set_time_3(client, message):
         return await message.reply_text(script.ADMIN_ALRT_TXT)
     try:
         time = int(message.text.split(" ", 1)[1])
-    except:
+    except Exception:
         return await message.reply_text("<b>ᴄᴏᴍᴍᴀɴᴅ ɪɴᴄᴏᴍᴘʟᴇᴛᴇ\n\nᴜꜱᴇ ᴛʜɪꜱ ᴄᴏᴍᴍᴀɴᴅ ʟɪᴋᴇ ᴛʜɪꜱ - <code>/time3 3600</code> [ ᴛɪᴍᴇ ᴍᴜꜱᴛ ʙᴇ ɪɴ ꜱᴇᴄᴏɴᴅꜱ ]</b>")   
     await save_group_settings(grp_id, 'third_verify_time', time)
     await message.reply_text(f"<b>✅️ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ꜱᴇᴛ 3ʀᴅ ᴠᴇʀɪꜰʏ ᴛɪᴍᴇ ꜰᴏʀ {title}\n\nᴛɪᴍᴇ - <code>{time}</code></b>")
@@ -1041,16 +1044,20 @@ async def reset_group_callback(client, callback_query):
     ]
     await callback_query.message.edit_text(text, reply_markup=InlineKeyboardMarkup(buttons), disable_web_page_preview=True)
 
-@Client.on_message(filters.command("verify") & filters.user(ADMINS))
+@Client.on_message(filters.command("verify") & filters.group)
 async def verify(bot, message):
     try:
+        if len(message.command) != 2 or message.command[1].lower() not in ("on", "off"):
+            return  # /verify <domain> <api> is handled by set_verify
+        if message.from_user.id not in ADMINS and not await is_check_admin(bot, message.chat.id, message.from_user.id):
+            return await message.reply_text(script.ADMIN_ALRT_TXT)
         chat_type = message.chat.type
         if chat_type == enums.ChatType.PRIVATE:
             return await message.reply_text("ᴛʜɪs ᴄᴏᴍᴍᴀɴᴅ ᴡᴏʀᴋs ᴏɴʟʏ ɪɴ ɢʀᴏᴜᴘs!")
         if chat_type in [enums.ChatType.GROUP, enums.ChatType.SUPERGROUP]:
             grpid = message.chat.id
             title = message.chat.title
-            command_text = message.text.split(' ')[1] if len(message.text.split(' ')) > 1 else None
+            command_text = message.command[1].lower() if len(message.command) > 1 else None
             if command_text == "off":
                 await save_group_settings(grpid, 'is_verify', False)
                 return await message.reply_text("✓ ᴠᴇʀɪꜰʏ ꜱᴜᴄᴄᴇꜱꜱꜰᴜʟʟʏ ᴅɪsᴀʙʟᴇᴅ.")
@@ -1143,7 +1150,7 @@ async def nofsub(client, message):
             try:
                 chat = await client.get_chat(cid)
                 r_t.append(f"• {chat.title} ({cid})")
-            except:
+            except Exception:
                 r_t.append(f"• ᴜɴᴋɴᴏᴡɴ ({cid})")
         await message.reply_text(
             f"✅ ʀᴇᴍᴏᴠᴇᴅ {len(r_id)} ꜰsᴜʙ ᴄʜᴀɴɴᴇʟ(s) ꜰʀᴏᴍ {title}:\n" +
