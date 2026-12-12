@@ -30,6 +30,11 @@ class Database:
         self.movie_updates = self.db.movie_updates
         self.connection = self.db.connections
 
+    async def ensure_indexes(self):
+        # get_expired() filters on expiry_time; without this it scans the whole collection.
+        await self.users.create_index("expiry_time")
+        await self.users.create_index("id")
+
     async def delete_all_msg(self):
         await self.movie_updates.delete_many({})
         print("All filenames notification have been deleted.")
@@ -301,8 +306,8 @@ class Database:
                 return second_time < pastDate
         return False
    
-    async def create_verify_id(self, user_id: int, hash):
-        res = {"user_id": user_id, "hash":hash, "verified":False}
+    async def create_verify_id(self, user_id: int, hash, grp_id: int = 0):
+        res = {"user_id": user_id, "hash":hash, "verified":False, "grp_id": grp_id}
         return await self.verify_id.insert_one(res)
 
     async def get_verify_id_info(self, user_id: int, hash):
